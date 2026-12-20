@@ -113,6 +113,8 @@ const out = [
   ['app.html', fill(page)],          // the builder moved here; old form links forward
   ['states.html', fill(states)],
   ['privacy.html', fill(privacy)],   // no app.js: it is a document, not the app
+  // app.js is here so the demo is drawn by the real parser and renderer
+  ['agents.html', fill(await read('src/agents.html'))],
 ];
 for (const [name, html] of out) {
   await writeFile(resolve(root, name), html, 'utf8');
