@@ -113,8 +113,11 @@ const out = [
   ['app.html', fill(page)],          // the builder moved here; old form links forward
   ['states.html', fill(states)],
   ['privacy.html', fill(privacy)],   // no app.js: it is a document, not the app
-  // app.js is here so the demo is drawn by the real parser and renderer
-  ['agents.html', fill(await read('src/agents.html'))],
+  // the agents page became the home page; old links land on its setup part
+  ['agents.html', '<!doctype html><meta charset="utf-8"><title>Suisei</title>'
+    + '<meta http-equiv="refresh" content="0;url=./#setup"><link rel="canonical" href="./">'
+    + '<script>location.replace("./" + (location.hash || "#setup"))</script>'
+    + '<a href="./#setup">Suisei: set up your agent</a>'],
 ];
 for (const [name, html] of out) {
   await writeFile(resolve(root, name), html, 'utf8');

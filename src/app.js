@@ -1459,7 +1459,7 @@ function tokenSection(){
   return `<div class="fld" style="margin-top:var(--sp-4)"><label>Agent tokens</label>
       ${fresh}${rows}
       <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-2)" data-act="make-token">Make a token</button>
-      <p class="note" style="margin-top:var(--sp-2)">A token lets an agent make forms from markdown and read their responses as you, without signing in. Revoke it to stop it. <a href="agents.html" target="_blank" rel="noopener" style="color:var(--accent)">How to set up an agent</a></p>
+      <p class="note" style="margin-top:var(--sp-2)">A token lets an agent make forms from markdown and read their responses as you, without signing in. Revoke it to stop it. <a href="index.html#setup" target="_blank" rel="noopener" style="color:var(--accent)">How to set up an agent</a></p>
     </div>`;
 }
 function renderPanel(){
