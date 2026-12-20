@@ -365,3 +365,11 @@ licensed, loaded from their repository rather than copied into this one. The
 typefaces — Zen Kaku Gothic New, Zen Old Mincho, Noto Sans Thai, Noto Serif Thai
 and Noto Sans JP (for the 水 mark alone) — are served by Google Fonts under the
 SIL Open Font License.
+
+## Keeping the database awake
+
+Free Supabase projects pause after about a week without activity, which breaks
+every shared form link. `keepalive/` is a Cloudflare Worker that reads one row
+every day at 03:00 UTC. Deploy it with `npx wrangler@4 deploy` in that folder;
+opening its workers.dev URL runs it once and shows the status.
+

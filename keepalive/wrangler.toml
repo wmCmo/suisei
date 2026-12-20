@@ -1,0 +1,14 @@
+name = "suisei-keepalive"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+
+# daily at 03:00 UTC (12:00 in Japan)
+[triggers]
+crons = ["0 3 * * *"]
+
+# both public: the same values are inlined in app.html
+[vars]
+SUPABASE_URL = "https://ygdzcaneqpgkuumibtga.supabase.co"
+SUPABASE_KEY = "sb_publishable_JvtFENRbPLMdQXbtCLTxRA_FLvKqJea"
