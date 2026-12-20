@@ -20,8 +20,18 @@ import { toMarkdown, MARKDOWN_GUIDE } from '../_shared/markdown.js';
 import { formFromMarkdown, readableAnswers } from '../_shared/form.js';
 
 const SITE = (Deno.env.get('SUISEI_SITE') || 'https://wmcmo.github.io/suisei/').replace(/\/?$/, '/');
-const db = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
-  {auth: {persistSession: false}});
+/* The project uses the new API keys, which arrive as SUPABASE_SECRET_KEYS
+   (JSON, name -> sb_secret_...). The legacy JWT service_role key is still
+   injected but may be switched off, so it is only the fallback. */
+function secretKey(){
+  try {
+    const keys = JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS') || '{}');
+    const k = keys.default || Object.values(keys)[0];
+    if (typeof k === 'string' && k) return k;
+  } catch { /* fall through */ }
+  return Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+}
+const db = createClient(Deno.env.get('SUPABASE_URL')!, secretKey(), {auth: {persistSession: false}});
 const MAX_BODY = 64 * 1024;
 
 const CORS = {
@@ -62,10 +72,14 @@ async function sha256(text: string){
   return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
 }
 
+/* A failed lookup throws rather than reading as "unknown token": the first
+   deploy had no table grants for service_role, and every good token came back
+   401, which looked exactly like a bad one. */
 async function owner(req: Request): Promise<string | null> {
   const m = (req.headers.get('authorization') || '').match(/^Bearer\s+(\S+)$/i);
   if (!m) return null;
-  const {data} = await db.from('api_tokens').select('id, owner').eq('hash', await sha256(m[1])).maybeSingle();
+  const {data, error} = await db.from('api_tokens').select('id, owner').eq('hash', await sha256(m[1])).maybeSingle();
+  if (error) throw new Error(`token lookup failed: ${error.message}`);
   if (!data) return null;
   db.from('api_tokens').update({last_used_at: new Date().toISOString()}).eq('id', data.id).then(() => {});
   return data.owner;
@@ -143,10 +157,9 @@ Deno.serve(async req => {
     return fail(404, 'unknown path; GET /agent for the help');
   }
 
-  const user = await owner(req);
-  if (!user) return fail(401, 'missing or unknown token: send Authorization: Bearer <token>');
-
   try {
+    const user = await owner(req);
+    if (!user) return fail(401, 'missing or unknown token: send Authorization: Bearer <token>');
     if (path.length === 1 && req.method === 'POST') return await create(req, user);
     if (path.length === 1 && req.method === 'GET') return await list(user);
     if (path.length === 2 && req.method === 'GET') return await one(user, path[1]);

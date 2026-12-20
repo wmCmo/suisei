@@ -158,3 +158,9 @@ create policy tokens_delete_own on public.api_tokens for delete using (owner = a
 
 -- no update grant: last_used_at is written by the function alone
 grant select, insert, delete on public.api_tokens to authenticated;
+
+-- the agent function acts as service_role, which also needs grants
+grant usage on schema public to service_role;
+grant select, update (last_used_at) on public.api_tokens  to service_role;
+grant select, insert                on public.forms       to service_role;
+grant select                        on public.submissions to service_role;
