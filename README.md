@@ -85,7 +85,10 @@ first referenced, so renaming the question later does not break it. An `@word`
 that matches no question is left alone, which keeps email addresses intact.
 
 **Markdown** — a form can be written as plain text, which is how an agent makes
-one. `src/markdown.js` reads and writes it; the editor and an agent API come next.
+one. `src/markdown.js` reads and writes it. On the workspace, **From markdown**
+makes a form from pasted text, showing what it will make and any mistakes as you
+type, and can copy the format itself for an agent. The Share panel's **Copy as
+markdown** gives an existing form back as text. An agent API comes next.
 
 ```
 # Hashigo feedback

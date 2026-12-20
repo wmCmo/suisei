@@ -526,15 +526,17 @@ test('markdown: scale and rating arguments', () => {
 
 test('markdown: mistakes become warnings, not guesses', () => {
   const { __t: t } = load();
-  const s = t.parseMarkdown('( ) orphan\n# T\nAge [number]\n( ) ten\nhidden: ok, bad name, ok\nPick [choice]');
+  const s = t.parseMarkdown('( ) orphan\n# T\nAge [number]\n( ) ten\nhidden: ok, bad name, ok\nPick [choice]\nMixed\n( ) a\n[ ] b');
   assert.equal(s.title, 'T');
   same(s.warnings.map(w => w.replace(/^line \d+: /, '')), [
     'option "orphan" has no question above it',
     'option "ten" under a [number] question',
     'hidden field "bad name": use letters, digits, _ and - only',
     'hidden field "ok" twice',
+    'option "b" is marked differently from the ones above it; kept as a choice option',
     '"Pick" is a choice question with no options',
   ]);
+  same(s.blocks[2].options, ['a', 'b']);
   same(s.hidden, ['ok']);
 });
 
@@ -603,6 +605,21 @@ test('markdown: a stored form with an empty choice list keeps its type on the wa
   const { __t: t } = load();
   const md = t.toMarkdown({ title:'T', blocks:[{ id:'x', type:'checkboxes', label:'Pick', options:[] }] });
   assert.equal(t.parseMarkdown(md).blocks[0].type, 'checkboxes');
+});
+
+test('markdown: the guide an agent is given parses cleanly, every type it names included', () => {
+  const ctx = load(); const t = ctx.__t;
+  const guide = vm.runInContext('MARKDOWN_GUIDE', ctx);
+  const example = guide.split('\n\nRules:')[0].split('\n').slice(2).join('\n');
+  const s = t.parseMarkdown(example);
+  same(s.warnings, []);
+  assert.equal(s.title, 'Form title');
+  same(s.hidden, ['source', 'version']);
+  const named = [...guide.matchAll(/\[(long|email|number|phone|link|date|file|rating|scale|dropdown)\b[^\]]*\]/g)].map(m => m[0]);
+  for (const tag of named) {
+    const q = t.parseMarkdown(`# T\nQ ${tag}\n- a`).blocks[0];
+    assert.notEqual(q.type, 'short_text', `${tag} was not read as a type`);
+  }
 });
 
 /* ============================== run ============================== */

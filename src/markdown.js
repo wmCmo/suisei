@@ -101,6 +101,9 @@ function parseMarkdown(md){
         }
         if (!last._tagged) last.type = kind;
         last.options = [];
+        last._mark = kind;
+      } else if (kind !== last._mark) {
+        warn(`option "${m[2]}" is marked differently from the ones above it; kept as a ${MD_TAG_OF[last.type]} option`);
       }
       last.options.push(m[2].trim());
       continue;
@@ -128,7 +131,7 @@ function parseMarkdown(md){
       spec.warnings.push(`"${b.label}" is a ${MD_TAG_OF[b.type]} question with no options`);
       b.options = [];
     }
-    delete b._tagged; delete b._open;
+    delete b._tagged; delete b._open; delete b._mark;
   }
   if (!spec.title) spec.title = 'Untitled form';
   return spec;
@@ -172,4 +175,37 @@ function toMarkdown(form){
   return out.join('\n') + '\n';
 }
 
-if (typeof module !== 'undefined') module.exports = { parseMarkdown, toMarkdown };
+/* What "Copy the format for an agent" puts on the clipboard: enough for a
+   model that has never seen Suisei to write a form it will read correctly. */
+const MARKDOWN_GUIDE = `Write the form in Suisei's markdown, one line per block:
+
+# Form title
+A question with no tag is a short answer
+A long answer [long] *
+Email [email]
+Pick one *
+( ) First option
+( ) Second option
+Pick any
+[ ] First option
+[ ] Second option
+Country [dropdown]
+- Japan
+- Thailand
+How likely? [scale 10: Not likely / Very likely]
+Stars [rating]
+## A heading
+> A paragraph of text shown to the person filling it in
+---
+hidden: source, version
+
+Rules:
+- The type tag goes at the end of the line: [long] [email] [number] [phone] [link] [date] [file] [rating] [rating 7] [scale 10] [dropdown]. No tag means a short answer.
+- A trailing * makes the question required.
+- Options go on the lines right under their question: ( ) for one choice, [ ] for several, - under a [dropdown].
+- ## and ### are headings, > is a text block, --- starts a new page, *** is a divider.
+- "hidden: a, b" names values the form link carries (?a=...&b=...) and stores with each answer. Names use letters, digits, _ and -.
+- There is no syntax for branching logic yet.
+`;
+
+if (typeof module !== 'undefined') module.exports = { parseMarkdown, toMarkdown, MARKDOWN_GUIDE };

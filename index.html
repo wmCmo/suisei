@@ -404,6 +404,13 @@ select.fi{background-position:right var(--sp-3) center;padding-right:var(--sp-6)
 .scrim{position:fixed;inset:0;z-index:50;background:var(--scrim)}
 .panel{position:fixed;z-index:55;top:calc(60px + env(safe-area-inset-top,0px));right:max(14px,env(safe-area-inset-right,0px));width:min(330px,calc(100vw - 28px));max-height:min(74vh,620px);overflow:auto;
   background:var(--surface);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);padding:var(--sp-4)}
+.panel.wide{width:min(520px,calc(100vw - 28px))}
+.mdsrc{display:block;width:100%;resize:vertical;min-height:180px;background:var(--sunk);color:inherit;border:1px solid transparent;border-radius:var(--r);padding:var(--sp-2);font-family:var(--mono);font-size:var(--fs-label);line-height:var(--lh-label)}
+.mdsrc:focus{outline:none;border-color:var(--accent)}
+.mdsum{margin-bottom:var(--sp-3)}
+.mdsum .mdtitle{margin:0;font-weight:600;font-size:var(--fs-body);line-height:var(--lh-body)}
+.mdsum .note{margin:0}
+.mdwarn{margin:var(--sp-2) 0 0;padding-left:var(--sp-4);color:var(--warn);font-size:var(--fs-label);line-height:var(--lh-label)}
 .panel h4{margin:0 0 var(--sp-3);font-size:var(--fs-ask);line-height:var(--lh-ask);font-weight:600}
 .panel .fld{margin-bottom:var(--sp-3)}
 .panel label{display:block;font-size:var(--fs-micro);line-height:var(--lh-micro);font-weight:500;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin-bottom:var(--sp-1)}
@@ -828,6 +835,9 @@ function parseMarkdown(md){
         }
         if (!last._tagged) last.type = kind;
         last.options = [];
+        last._mark = kind;
+      } else if (kind !== last._mark) {
+        warn(`option "${m[2]}" is marked differently from the ones above it; kept as a ${MD_TAG_OF[last.type]} option`);
       }
       last.options.push(m[2].trim());
       continue;
@@ -855,7 +865,7 @@ function parseMarkdown(md){
       spec.warnings.push(`"${b.label}" is a ${MD_TAG_OF[b.type]} question with no options`);
       b.options = [];
     }
-    delete b._tagged; delete b._open;
+    delete b._tagged; delete b._open; delete b._mark;
   }
   if (!spec.title) spec.title = 'Untitled form';
   return spec;
@@ -899,7 +909,40 @@ function toMarkdown(form){
   return out.join('\n') + '\n';
 }
 
-if (typeof module !== 'undefined') module.exports = { parseMarkdown, toMarkdown };
+/* What "Copy the format for an agent" puts on the clipboard: enough for a
+   model that has never seen Suisei to write a form it will read correctly. */
+const MARKDOWN_GUIDE = `Write the form in Suisei's markdown, one line per block:
+
+# Form title
+A question with no tag is a short answer
+A long answer [long] *
+Email [email]
+Pick one *
+( ) First option
+( ) Second option
+Pick any
+[ ] First option
+[ ] Second option
+Country [dropdown]
+- Japan
+- Thailand
+How likely? [scale 10: Not likely / Very likely]
+Stars [rating]
+## A heading
+> A paragraph of text shown to the person filling it in
+---
+hidden: source, version
+
+Rules:
+- The type tag goes at the end of the line: [long] [email] [number] [phone] [link] [date] [file] [rating] [rating 7] [scale 10] [dropdown]. No tag means a short answer.
+- A trailing * makes the question required.
+- Options go on the lines right under their question: ( ) for one choice, [ ] for several, - under a [dropdown].
+- ## and ### are headings, > is a text block, --- starts a new page, *** is a divider.
+- "hidden: a, b" names values the form link carries (?a=...&b=...) and stores with each answer. Names use letters, digits, _ and -.
+- There is no syntax for branching logic yet.
+`;
+
+if (typeof module !== 'undefined') module.exports = { parseMarkdown, toMarkdown, MARKDOWN_GUIDE };
 ;
 "use strict";
 /* ============================ model ============================ */
@@ -1009,6 +1052,18 @@ function formFromMarkdown(md){
   const f = newForm(spec.title, blocks);
   f.hidden = spec.hidden.map(name => ({id:uid('h'), name}));
   return {form:f, warnings:spec.warnings};
+}
+/* what the markdown panel says about the text so far, as it is typed */
+function mdSummary(){
+  if(!state.mdText.trim()) return `<p class="note">The form appears here as you type.</p>`;
+  const s = parseMarkdown(state.mdText);
+  const qs = s.blocks.filter(b=>isInput(b.type)).length;
+  const pages = s.blocks.filter(b=>b.type==='page').length + 1;
+  const bits = [`${qs} question${qs===1?'':'s'}`];
+  if(pages > 1) bits.push(`${pages} pages`);
+  if(s.hidden.length) bits.push(`hidden: ${s.hidden.map(esc).join(', ')}`);
+  return `<p class="mdtitle">${esc(s.title)}</p><p class="note">${bits.join(' · ')}</p>
+    ${s.warnings.length?`<ul class="mdwarn">${s.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>`:''}`;
 }
 const TEMPLATES = {
   contact:()=>newForm('Contact us',[
@@ -1322,7 +1377,7 @@ const store = {
 /* ============================ app state ============================ */
 const state = {view:'home', formId:null, sel:null, focus:null, menu:null, panel:null,
   dirtyUntil:0, page:0, step:0, hist:[], answers:{}, bad:{}, done:false, rows:null, confirmDel:null, confirmSub:null, openSub:null,
-  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null};
+  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null, mdText:''};
 // a form is either yours or one you are visiting; everything that resolves an
 // id must go through here, or a respondent's link lands on an empty workspace
 const formById = id => store.forms[id] || store.visiting[id];
@@ -1844,6 +1899,7 @@ function renderHome(){
       <button data-act="new" data-t="rsvp">${I.cal} Event RSVP</button>
       <button data-act="new" data-t="feedback">${I.star} Product feedback</button>
       <button data-act="new" data-t="job">${I.file} Job application</button>
+      <button data-act="md-open">${I.para} From markdown</button>
     </div>
   </div>`;
 }
@@ -2253,10 +2309,19 @@ function renderPanel(){
   const f = form();
   // the account panel belongs to the app, not to a form, so it opens on the
   // workspace too
-  if(!f && state.panel !== 'account') return;
+  if(!f && state.panel !== 'account' && state.panel !== 'markdown') return;
   const scrim = document.createElement('div'); scrim.className='scrim'; scrim.dataset.act='close-panel';
   const p = document.createElement('div'); p.className='panel';
-  if(state.panel==='emoji'){
+  if(state.panel==='markdown'){
+    p.classList.add('wide');
+    p.innerHTML = `<h4>New form from markdown</h4>
+      <div class="fld"><textarea id="md-src" class="mdsrc" rows="10" spellcheck="false" aria-label="Form as markdown"
+        placeholder="# Form title&#10;What happened? [long] *&#10;Email [email]&#10;hidden: version">${esc(state.mdText)}</textarea></div>
+      <div id="md-sum" class="mdsum">${mdSummary()}</div>
+      <button class="btn primary" style="width:100%;justify-content:center" data-act="md-create">Create form</button>
+      <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-2)" data-act="md-guide">${I.copy}Copy the format for an agent</button>
+      <p class="note" style="margin-top:var(--sp-3)">Paste what an agent wrote, or write it yourself: one line per question, a tag like <code>[long]</code> for the type, <code>*</code> for required, <code>( )</code> or <code>[ ]</code> lines for options.</p>`;
+  } else if(state.panel==='emoji'){
     p.innerHTML = `<h4>Form icon</h4>
       <div class="fld"><input type="text" id="emoji-q" placeholder="Search ${EMOJI.count || EMOJI.list.length} icons" aria-label="Search icons" value="${esc(state.emojiQ||'')}"></div>
       <div class="egrid" id="emoji-grid">${emojiGrid()}</div>
@@ -2311,6 +2376,9 @@ function renderPanel(){
           ? `Values travel as <code style="font-family:var(--mono)">?name=value</code>. Type a test value above and the link updates.`
           : `Values travel in the link as <code style="font-family:var(--mono)">~name.value</code>, because this page only ever receives a plain fragment — a <code style="font-family:var(--mono)">?query=string</code> is stripped before it arrives. Type a test value above and the link updates; letters, digits, <code style="font-family:var(--mono)">. _ ~ -</code> survive the trip, spaces become hyphens.`}</p>
       </div>
+      <div class="fld"><label>For an agent</label>
+        <button class="btn ghost" data-act="copy-md">${I.copy}Copy as markdown</button>
+        <p class="note" style="margin-top:var(--sp-2)">The whole form as text an agent can read or rewrite.${(f.logic||[]).length?' Logic rules are left out for now.':''}</p></div>
       <div class="fld"><label>Who can answer</label>
         <p class="note">${store.sb ? 'Anyone with the link can answer, signed in or not. Only you can read the responses.' : 'No project connected — responses stay in the browser that submitted them.'}</p></div>
       <button class="btn primary" style="width:100%;justify-content:center" data-act="preview">${I.eye}Open the form</button>`;
@@ -2487,6 +2555,18 @@ document.addEventListener('click', async e=>{
       toast(f.published ? 'Published — the link works now' : 'Unpublished — the link stops working');
       break;
     }
+    case 'md-open': state.panel = 'markdown'; render();
+      setTimeout(()=>{ const t = document.getElementById('md-src'); if(t) t.focus(); }, 0); break;
+    case 'md-guide': copy(MARKDOWN_GUIDE); break;
+    case 'md-create': {
+      const {form: nf, warnings} = formFromMarkdown(state.mdText);
+      if(!nf.blocks.length){ toast('Nothing to make a form from yet'); break; }
+      state.panel = null; state.mdText = '';
+      store.saveForm(nf); go('build', nf.id);
+      if(warnings.length) toast(`Made, with ${warnings.length} line${warnings.length===1?'':'s'} skipped or changed`);
+      break;
+    }
+    case 'copy-md': copy(toMarkdown(f)); break;
     case 'copy-link': {
       const txt = document.getElementById('sharelink').textContent;
       copy(txt); break;
@@ -2661,6 +2741,12 @@ document.addEventListener('input', e=>{
     return;
   }
   if(t.dataset.th && f){ f.theme[t.dataset.th] = t.value; store.saveForm(f, 'th:'+t.dataset.th); state.dirtyUntil = Date.now()+4000; return; }
+  if(t.id === 'md-src'){
+    state.mdText = t.value;
+    const s = document.getElementById('md-sum');
+    if(s) s.innerHTML = mdSummary();
+    return;
+  }
   if(t.id === 'emoji-q'){
     state.emojiQ = t.value;
     const g = document.getElementById('emoji-grid');
