@@ -27,7 +27,7 @@ const SRC = `${src('markdown.js')}\n;\n${src('app.js')}`;
 const EXPORTS = `
 ;globalThis.__t = { undoStack, store, state, canEdit, formById, condsOf, upgrade,
   groupTrue, truthy, condTrue, dropWhen, pruneEmpty, whensOf, formId, subList, csv,
-  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown, openResults, sha256Hex, agentSetup };
+  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown, openResults, sha256Hex, agentSetup, validate };
 ;globalThis.__strict = (function(){ return this === undefined; })();`;
 
 function load(){
@@ -698,6 +698,22 @@ test('agent setup: carries the token and the whole markdown guide', () => {
   const s = ctx.__t.agentSetup('suisei_TOKEN');
   assert.ok(s.includes('Authorization: Bearer suisei_TOKEN'));
   assert.ok(s.endsWith(vm.runInContext('MARKDOWN_GUIDE', ctx)));
+});
+
+test('runner: switching to one at a time checks only the question on screen', () => {
+  // a grid form that the respondent switched to one at a time: OK used to
+  // validate the whole page, so a later required question blocked it forever
+  const ctx = load(); const t = ctx.__t;
+  const f = { id:'fRUN', title:'R', hidden:[], logic:[], theme:{runner:'grid'}, blocks:[
+    {id:'a', type:'long_text', label:'What happened?', required:true},
+    {id:'b', type:'short_text', label:'Then?', required:true},
+  ]};
+  t.store.forms[f.id] = f; t.state.formId = f.id; t.state.view = 'fill';
+  t.state.answers = {a:'something'}; t.state.step = 0;
+  t.state.runner = 'step';
+  assert.equal(t.validate(), true, 'the step on screen is answered');
+  t.state.runner = null;
+  assert.equal(t.validate(), false, 'the grid page still needs both');
 });
 
 /* ============================== run ============================== */

@@ -1649,6 +1649,10 @@ function validateOne(b){
   else if(b.type==='email' && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) state.bad[b.id] = 'Check the email address.';
   return !state.bad[b.id];
 }
+/* The respondent can switch runners mid-form (state.runner), so which one is
+   showing is never the form's setting alone. Reading theme.runner here once left
+   OK doing nothing for anyone who had switched to one at a time. */
+const isStepped = f => (state.runner || f.theme.runner) === 'step';
 function advanceStep(){
   const f = form(), steps = stepsOf(f);
   const cur = steps[Math.min(state.step, steps.length-1)];
@@ -2594,10 +2598,10 @@ document.addEventListener('click', async e=>{
       delete state.bad[b.id]; render(); break;
     }
     case 'rate': { state.answers[a.dataset.id] = Number(a.dataset.v); delete state.bad[a.dataset.id]; render(); break; }
-    case 'next': if(f.theme.runner==='step'){ advanceStep(); } else if(validate()) advance(); else render(); break;
+    case 'next': if(isStepped(f)){ advanceStep(); } else if(validate()) advance(); else render(); break;
     case 'prev': {
       const back = state.hist.length ? state.hist.pop() : null;
-      if(f.theme.runner==='step') state.step = back===null ? Math.max(0,state.step-1) : back;
+      if(isStepped(f)) state.step = back===null ? Math.max(0,state.step-1) : back;
       else state.page = back===null ? Math.max(0,state.page-1) : back;
       state.bad={}; render(); break;
     }
@@ -2879,7 +2883,7 @@ document.addEventListener('keydown', e=>{
     // inside the field. A textarea keeps it for newlines.
     if(e.key==='Enter' && !e.shiftKey && tag!=='textarea' && tag!=='button'){
       e.preventDefault();
-      if(f.theme.runner==='step'){ advanceStep(); return; }
+      if(isStepped(f)){ advanceStep(); return; }
       const pg = pagesOf(f);
       if(!validate()){ render(); return; }
       if(state.page===pg.length-1){
@@ -2891,7 +2895,7 @@ document.addEventListener('keydown', e=>{
     if(tag==='input'||tag==='textarea'||tag==='select') return;
     const k = e.key.toUpperCase();
     if(KEYS.includes(k) && k.length===1){
-      const page = f.theme.runner==='step'
+      const page = isStepped(f)
         ? (function(){ const st = stepsOf(f)[state.step]; return st && st.q ? [st.q] : []; })()
         : liveBlocks(pagesOf(f)[state.page], f);
       const q = page.find(b=>b.type==='choice'||b.type==='checkboxes');
@@ -3031,7 +3035,7 @@ function advance(){
   render();
 }
 function validate(){
-  const f = form(); const page = f.theme.runner==='step'
+  const f = form(); const page = isStepped(f)
         ? (function(){ const st = stepsOf(f)[state.step]; return st && st.q ? [st.q] : []; })()
         : liveBlocks(pagesOf(f)[state.page], f);
   state.bad = {};
