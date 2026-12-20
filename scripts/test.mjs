@@ -27,7 +27,7 @@ const SRC = `${src('markdown.js')}\n;\n${src('app.js')}`;
 const EXPORTS = `
 ;globalThis.__t = { undoStack, store, state, canEdit, formById, condsOf, upgrade,
   groupTrue, truthy, condTrue, dropWhen, pruneEmpty, whensOf, formId, subList, csv,
-  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown, openResults, sha256Hex, agentSetup, validate };
+  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown, openResults, sha256Hex, agentSetup, validate, editFromMarkdown };
 ;globalThis.__strict = (function(){ return this === undefined; })();`;
 
 function load(){
@@ -474,7 +474,8 @@ hidden: version, device
 test('markdown: the Hashigo feedback form', () => {
   const { __t: t } = load();
   const s = t.parseMarkdown(FEEDBACK);
-  same(s, { title:'Hashigo feedback', hidden:['version','device'], warnings:[], blocks:[
+  same(s, { title:'Hashigo feedback', hidden:['version','device'], warnings:[], runner:null,
+    ids:[null, null], optionIds:[null, null], blocks:[
     { type:'long_text', label:'What happened?', required:true },
     { type:'email', label:"Email, if you'd like a reply", required:false },
   ]});
@@ -623,6 +624,118 @@ test('markdown: the guide an agent is given parses cleanly, every type it names 
     const q = t.parseMarkdown(`# T\nQ ${tag}\n- a`).blocks[0];
     assert.notEqual(q.type, 'short_text', `${tag} was not read as a type`);
   }
+});
+
+/* ================= 8b. editing through markdown ================= */
+function editable(){
+  return {
+    id:'fEDIT', title:'Old title', emoji:'', published:true, createdAt:1,
+    hidden:[{id:'h1', name:'version'}],
+    theme:{runner:'grid', accent:'#000'},
+    blocks:[
+      {id:'q1', type:'long_text', label:'What happened?', required:true, placeholder:'custom ph', ref:'what'},
+      {id:'q2', type:'choice', label:'How often?', required:false, placeholder:'',
+        options:[{id:'o1', text:'Daily'}, {id:'o2', text:'Weekly'}]},
+      {id:'q3', type:'email', label:'Email', required:false, placeholder:'name@example.com'},
+    ],
+    logic:[
+      {id:'r1', match:'all', conds:[{id:'c1', when:'q2', op:'is', value:['o1']}], do:'show', target:'q3'},
+      {id:'r2', match:'all', conds:[{id:'c2', when:'hidden:version', op:'is', value:'x'}], do:'show', target:'q1'},
+    ],
+  };
+}
+
+test('edit: toMarkdown with ids marks every block and option, and runner shows', () => {
+  const { __t: t } = load();
+  const f = editable(); f.theme.runner = 'step';
+  const md = t.toMarkdown(f, {ids:true});
+  assert.ok(md.includes('runner: one at a time'));
+  assert.ok(md.includes('What happened? [long] * {#q1}'));
+  assert.ok(md.includes('( ) Daily {#o1}'));
+  same(t.parseMarkdown(md).warnings, []);
+});
+
+test('edit: an untouched round trip changes nothing a respondent or an answer depends on', () => {
+  const { __t: t } = load();
+  const old = editable();
+  const { form, removed, warnings } = t.editFromMarkdown(old, t.toMarkdown(old, {ids:true}));
+  same(warnings, []); same(removed, []);
+  same(form.blocks, old.blocks);
+  same(form.logic, old.logic);
+  same(form.hidden, old.hidden);
+  assert.equal(form.id, 'fEDIT'); assert.equal(form.published, true);
+});
+
+test('edit: reword, reorder, add and remove keep the ids that answers use', () => {
+  const { __t: t } = load();
+  const old = editable();
+  const md = `# New title
+runner: one at a time
+Email address [email] {#q3}
+How often do you study? *
+( ) Every day {#o1}
+( ) Now and then
+Anything else? [long]
+hidden: version, device`;
+  const { form, removed, warnings } = t.editFromMarkdown(old, md);
+  assert.equal(form.title, 'New title');
+  assert.equal(form.theme.runner, 'step');
+  assert.equal(form.theme.accent, '#000', 'the rest of the theme is kept');
+  same(form.blocks.map(b => b.label), ['Email address', 'How often do you study?', 'Anything else?']);
+  assert.equal(form.blocks[0].id, 'q3', 'marked block keeps its id when moved');
+  assert.notEqual(form.blocks[1].id, 'q2', 'the choice lost its marker, so it is new');
+  same(removed.map(b => b.id), ['q1', 'q2']);
+  same(form.hidden.map(h => h.id === 'h1' ? 'kept' : 'new'), ['kept', 'new']);
+  same(form.logic, [], 'both rules pointed at removed questions');
+  assert.ok(warnings.some(w => /2 logic rules removed/.test(w)));
+});
+
+test('edit: options keep their ids by marker, new ones get new ids', () => {
+  const { __t: t } = load();
+  const old = editable();
+  const md = t.toMarkdown(old, {ids:true}).replace('( ) Weekly {#o2}', '( ) Weekly or so {#o2}\n( ) Monthly');
+  const { form, warnings } = t.editFromMarkdown(old, md);
+  same(warnings, []);
+  const q2 = form.blocks.find(b => b.id === 'q2');
+  same(q2.options.map(o => o.text), ['Daily', 'Weekly or so', 'Monthly']);
+  same(q2.options.slice(0, 2).map(o => o.id), ['o1', 'o2']);
+  assert.ok(!['o1', 'o2'].includes(q2.options[2].id));
+  same(form.logic.map(r => r.id), ['r1', 'r2'], 'rules still valid');
+});
+
+test('edit: a kept block keeps what markdown does not describe; a type change takes the new defaults', () => {
+  const { __t: t } = load();
+  const old = editable();
+  const md = t.toMarkdown(old, {ids:true}).replace('What happened? [long] * {#q1}', 'What happened, briefly? * {#q1}')
+    .replace('Email [email] {#q3}', 'Email [email] {#q3}');
+  const { form } = t.editFromMarkdown(old, md);
+  const q1 = form.blocks.find(b => b.id === 'q1');
+  assert.equal(q1.type, 'short_text');
+  assert.equal(q1.ref, 'what', 'the @ piping key survives a type change');
+  const keep = t.editFromMarkdown(old, t.toMarkdown(old, {ids:true}).replace('What happened?', 'What went wrong?')).form.blocks[0];
+  assert.equal(keep.placeholder, 'custom ph');
+  assert.equal(keep.label, 'What went wrong?');
+});
+
+test('edit: unknown or repeated markers are warned about and treated as new', () => {
+  const { __t: t } = load();
+  const old = editable();
+  const { form, warnings: all } = t.editFromMarkdown(old, '# T\nA {#nope}\nB {#q1}\nC {#q1}');
+  const warnings = all.filter(w => w.includes('{#'));
+  assert.equal(warnings.length, 2);
+  assert.match(warnings[0], /\{#nope\} is not in this form/);
+  assert.match(warnings[1], /\{#q1\} is used twice/);
+  assert.equal(form.blocks[1].id, 'q1');
+  assert.ok(form.blocks[0].id !== 'nope' && form.blocks[2].id !== 'q1');
+});
+
+test('edit: markers on a new form are ignored, and runner applies', () => {
+  const { __t: t } = load();
+  const { form, warnings } = t.formFromMarkdown('# T\nrunner: one at a time\nA {#q1}\n( ) x {#o1}');
+  same(warnings, []);
+  assert.notEqual(form.blocks[0].id, 'q1');
+  assert.equal(form.theme.runner, 'step');
+  assert.equal(form.blocks[0].label, 'A');
 });
 
 /* ================= 9. the agent function's copies ================= */

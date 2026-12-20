@@ -105,7 +105,15 @@ function formFromMarkdown(md){
   });
   const f = newForm(spec.title, blocks);
   f.hidden = spec.hidden.map(name => ({id:uid('h'), name}));
-  return {form:f, warnings:spec.warnings};
+  if(spec.runner) f.theme.runner = spec.runner;
+  return {form:f, warnings:spec.warnings, spec};
+}
+/* An existing form rewritten from markdown: blocks named by {#id} keep their
+   ids (and so their answers); see mergeForm in markdown.js. */
+function editFromMarkdown(old, md){
+  const {form: built, warnings, spec} = formFromMarkdown(md);
+  const r = mergeForm(old, spec, built);
+  return {form:r.form, removed:r.removed, warnings:warnings.concat(r.warnings)};
 }
 /* what the markdown panel says about the text so far, as it is typed */
 function mdSummary(){
@@ -116,8 +124,23 @@ function mdSummary(){
   const bits = [`${qs} question${qs===1?'':'s'}`];
   if(pages > 1) bits.push(`${pages} pages`);
   if(s.hidden.length) bits.push(`hidden: ${s.hidden.map(esc).join(', ')}`);
+  let warnings = s.warnings;
+  const old = state.mdEdit && store.forms[state.mdEdit];
+  if(old){
+    // an edit also says what it would take away, and from how many answers
+    const r = editFromMarkdown(old, state.mdText);
+    const rows = store.rowsFor(old.id);
+    // rows are only here once Responses has been opened; the count is always known
+    const unknown = !rows.length && store.countFor(old.id) > 0;
+    warnings = r.warnings.concat(r.removed.filter(b=>isInput(b.type)).map(b=>{
+      const n = rows.filter(x=>{ const v = (x.answers||{})[b.id]; return v!==undefined && v!=='' && !(Array.isArray(v)&&!v.length); }).length;
+      const tail = n ? `, which has ${n} answer${n===1?'':'s'} that will stop showing`
+        : unknown ? '; any answers it has will stop showing' : '';
+      return `removes "${(b.label||TYPES[b.type].n).split('\n')[0]}"${tail}`;
+    }));
+  }
   return `<p class="mdtitle">${esc(s.title)}</p><p class="note">${bits.join(' · ')}</p>
-    ${s.warnings.length?`<ul class="mdwarn">${s.warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>`:''}`;
+    ${warnings.length?`<ul class="mdwarn">${warnings.map(w=>`<li>${esc(w)}</li>`).join('')}</ul>`:''}`;
 }
 const TEMPLATES = {
   contact:()=>newForm('Contact us',[
@@ -476,6 +499,9 @@ The reply has form_url (send this to people; add &name=value to fill a hidden fi
 results_url (Zach opens it to read responses), and warnings about lines that were skipped or changed.
 List forms: GET ${base}/forms
 One form as markdown: GET ${base}/forms/<id>
+Edit a form: PUT ${base}/forms/<id> with that markdown, changed, keeping every {#id} marker on its line.
+JSON {"published": false} takes it offline. Removing a question that has answers is refused (409)
+unless you send {"markdown": "...", "force": true}; ask Zach before forcing.
 Responses: GET ${base}/forms/<id>/responses
 GET ${base} returns this help.
 
@@ -485,7 +511,7 @@ ${MARKDOWN_GUIDE}`;
 /* ============================ app state ============================ */
 const state = {view:'home', formId:null, sel:null, focus:null, menu:null, panel:null,
   dirtyUntil:0, page:0, step:0, hist:[], answers:{}, bad:{}, done:false, rows:null, confirmDel:null, confirmSub:null, openSub:null,
-  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null, mdText:'', newToken:null, confirmToken:null};
+  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null, mdText:'', mdEdit:null, newToken:null, confirmToken:null};
 // a form is either yours or one you are visiting; everything that resolves an
 // id must go through here, or a respondent's link lands on an empty workspace
 const formById = id => store.forms[id] || store.visiting[id];
@@ -1445,13 +1471,16 @@ function renderPanel(){
   const p = document.createElement('div'); p.className='panel';
   if(state.panel==='markdown'){
     p.classList.add('wide');
-    p.innerHTML = `<h4>New form from markdown</h4>
+    const editing = !!(state.mdEdit && store.forms[state.mdEdit]);
+    p.innerHTML = `<h4>${editing?'Edit as markdown':'New form from markdown'}</h4>
       <div class="fld"><textarea id="md-src" class="mdsrc" rows="10" spellcheck="false" aria-label="Form as markdown"
         placeholder="# Form title&#10;What happened? [long] *&#10;Email [email]&#10;hidden: version">${esc(state.mdText)}</textarea></div>
       <div id="md-sum" class="mdsum">${mdSummary()}</div>
-      <button class="btn primary" style="width:100%;justify-content:center" data-act="md-create">Create form</button>
+      <button class="btn primary" style="width:100%;justify-content:center" data-act="md-create">${editing?'Update form':'Create form'}</button>
       <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-2)" data-act="md-guide">${I.copy}Copy the format for an agent</button>
-      <p class="note" style="margin-top:var(--sp-3)">Paste what an agent wrote, or write it yourself: one line per question, a tag like <code>[long]</code> for the type, <code>*</code> for required, <code>( )</code> or <code>[ ]</code> lines for options.</p>`;
+      <p class="note" style="margin-top:var(--sp-3)">${editing
+        ? 'Keep each line\'s <code>{#…}</code> marker: it is what keeps a question\'s answers attached to it. A line without one is new. Undo takes the whole update back.'
+        : 'Paste what an agent wrote, or write it yourself: one line per question, a tag like <code>[long]</code> for the type, <code>*</code> for required, <code>( )</code> or <code>[ ]</code> lines for options.'}</p>`;
   } else if(state.panel==='emoji'){
     p.innerHTML = `<h4>Form icon</h4>
       <div class="fld"><input type="text" id="emoji-q" placeholder="Search ${EMOJI.count || EMOJI.list.length} icons" aria-label="Search icons" value="${esc(state.emojiQ||'')}"></div>
@@ -1509,8 +1538,11 @@ function renderPanel(){
           : `Values travel in the link as <code style="font-family:var(--mono)">~name.value</code>, because this page only ever receives a plain fragment — a <code style="font-family:var(--mono)">?query=string</code> is stripped before it arrives. Type a test value above and the link updates; letters, digits, <code style="font-family:var(--mono)">. _ ~ -</code> survive the trip, spaces become hyphens.`}</p>
       </div>
       <div class="fld"><label>For an agent</label>
-        <button class="btn ghost" data-act="copy-md">${I.copy}Copy as markdown</button>
-        <p class="note" style="margin-top:var(--sp-2)">The whole form as text an agent can read or rewrite.${(f.logic||[]).length?' Logic rules are left out for now.':''}</p></div>
+        <div class="row" style="display:flex;gap:var(--sp-2);flex-wrap:wrap">
+          <button class="btn ghost" data-act="copy-md">${I.copy}Copy as markdown</button>
+          <button class="btn ghost" data-act="md-edit">${I.para}Edit as markdown</button>
+        </div>
+        <p class="note" style="margin-top:var(--sp-2)">The whole form as text an agent can read or rewrite, and paste back.${(f.logic||[]).length?' Logic rules are not written out, but rules on questions you keep stay as they are.':''}</p></div>
       <div class="fld"><label>Who can answer</label>
         <p class="note">${store.sb ? 'Anyone with the link can answer, signed in or not. Only you can read the responses.' : 'No project connected — responses stay in the browser that submitted them.'}</p></div>
       <button class="btn primary" style="width:100%;justify-content:center" data-act="preview">${I.eye}Open the form</button>`;
@@ -1704,10 +1736,26 @@ document.addEventListener('click', async e=>{
       toast(f.published ? 'Published — the link works now' : 'Unpublished — the link stops working');
       break;
     }
-    case 'md-open': state.panel = 'markdown'; render();
+    case 'md-open':
+      if(state.mdEdit){ state.mdEdit = null; state.mdText = ''; }
+      state.panel = 'markdown'; render();
       setTimeout(()=>{ const t = document.getElementById('md-src'); if(t) t.focus(); }, 0); break;
+    case 'md-edit':
+      state.mdEdit = f.id; state.mdText = toMarkdown(f, {ids:true}); state.panel = 'markdown'; render(); break;
     case 'md-guide': copy(MARKDOWN_GUIDE); break;
     case 'md-create': {
+      if(state.mdEdit && store.forms[state.mdEdit]){
+        const old = store.forms[state.mdEdit];
+        const {form: nf, removed} = editFromMarkdown(old, state.mdText);
+        if(!nf.blocks.length){ toast('Nothing left: an edit cannot remove every block'); break; }
+        // into the same object, so the editor, the store and undo all see one form
+        Object.keys(old).forEach(k => { if(!(k in nf)) delete old[k]; });
+        Object.assign(old, nf);
+        state.panel = null; state.mdText = ''; state.mdEdit = null;
+        store.saveForm(old); render();
+        toast(removed.length ? `Updated; ${removed.length} block${removed.length===1?'':'s'} removed. Undo brings ${removed.length===1?'it':'them'} back.` : 'Updated');
+        break;
+      }
       const {form: nf, warnings} = formFromMarkdown(state.mdText);
       if(!nf.blocks.length){ toast('Nothing to make a form from yet'); break; }
       state.panel = null; state.mdText = '';
@@ -1715,7 +1763,7 @@ document.addEventListener('click', async e=>{
       if(warnings.length) toast(`Made, with ${warnings.length} line${warnings.length===1?'':'s'} skipped or changed`);
       break;
     }
-    case 'copy-md': copy(toMarkdown(f)); break;
+    case 'copy-md': copy(toMarkdown(f, {ids:true})); break;
     case 'copy-link': {
       const txt = document.getElementById('sharelink').textContent;
       copy(txt); break;

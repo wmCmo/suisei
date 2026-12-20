@@ -93,12 +93,20 @@ markdown** gives an existing form back as text.
 **Agent API** — an agent makes forms and reads responses over HTTP, with a token
 instead of a Google sign-in. Make a token in the account panel (Agent tokens);
 **Copy setup for an agent** hands over the base URL, the token and the format in
-one paste. `GET /functions/v1/agent` returns the same help.
+one paste. `GET /functions/v1/agent` returns the same help. A Claude Code skill
+for it is in `skills/suisei-forms/` (copy it to `~/.claude/skills/`).
+
+**Editing through markdown** — a form read back for editing ends each line with
+`{#id}`. A line that keeps its marker updates that block and keeps its answers; a
+line without one is new; a marker that is gone removes the block. The Share
+panel has **Edit as markdown**; the API refuses (409) an edit that removes
+answered questions unless it sends `force`. `runner: one at a time` sets the view.
 
 ```
 POST /agent/forms                  markdown in, {form_url, results_url, warnings} out
 GET  /agent/forms                  your forms with response counts
-GET  /agent/forms/<id>             one form as markdown
+GET  /agent/forms/<id>             one form as markdown, each line marked {#id}
+PUT  /agent/forms/<id>             that markdown back, edited; or {"published": false}
 GET  /agent/forms/<id>/responses   answers keyed by question label
 ```
 

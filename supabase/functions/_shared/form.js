@@ -42,7 +42,8 @@ export function formFromMarkdown(md){
     theme:{accent:'#1f4d52', font:'sans', align:'left', radius:10, bg:'auto', runner:'grid', submit:'Submit',
       thanks:'Thanks for filling this out.'},
     createdAt:now, updatedAt:now};
-  return {form, warnings:spec.warnings};
+  if (spec.runner) form.theme.runner = spec.runner;
+  return {form, warnings:spec.warnings, spec};
 }
 
 /* One response as an agent wants it: keyed by question label, choices as

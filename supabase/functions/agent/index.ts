@@ -16,7 +16,7 @@
    Deployed with verify_jwt off (supabase/config.toml): the token is not a
    Supabase JWT, and this function checks it itself. */
 import { createClient } from 'jsr:@supabase/supabase-js@2';
-import { toMarkdown, MARKDOWN_GUIDE } from '../_shared/markdown.js';
+import { toMarkdown, mergeForm, MARKDOWN_GUIDE } from '../_shared/markdown.js';
 import { formFromMarkdown, readableAnswers } from '../_shared/form.js';
 
 const SITE = (Deno.env.get('SUISEI_SITE') || 'https://wmcmo.github.io/suisei/').replace(/\/?$/, '/');
@@ -37,7 +37,7 @@ const MAX_BODY = 64 * 1024;
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, content-type',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, OPTIONS',
 };
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body, null, 2),
   {status, headers: {...CORS, 'Content-Type': 'application/json; charset=utf-8'}});
@@ -60,7 +60,11 @@ POST /forms
   Extra query parameters on form_url fill hidden fields: form_url + "&version=1.2".
 
 GET /forms                    your forms, newest first, with response counts
-GET /forms/<id>               one form, with its markdown
+GET /forms/<id>               one form, with its markdown ({#id} markers included)
+PUT /forms/<id>               edit it: send that markdown back, changed, keeping each
+  line's {#id} marker. Body: text, or JSON {"markdown", "published", "force"}.
+  "published": false takes the form offline; true brings it back.
+  Removing a question that has answers is refused (409) unless "force": true.
 GET /forms/<id>/responses     responses, newest first; answers keyed by question label
 
 results_url opens the responses in Suisei for the signed-in owner.
@@ -111,6 +115,62 @@ async function create(req: Request, user: string){
   return json({id: form.id, title: form.title, published: form.published, ...links(form.id), warnings}, 201);
 }
 
+/* Read the body the way create() does: markdown as text, or JSON with
+   markdown and options. */
+async function body(req: Request){
+  const raw = await req.text();
+  if (raw.length > MAX_BODY) throw new HttpError(413, `the body is over ${MAX_BODY / 1024} KB`);
+  if ((req.headers.get('content-type') || '').includes('application/json')) {
+    try { return JSON.parse(raw); } catch { throw new HttpError(400, 'the body is not valid JSON'); }
+  }
+  return {markdown: raw};
+}
+class HttpError extends Error { constructor(public status: number, msg: string){ super(msg); } }
+
+/* An edit. The markdown should be the one GET /forms/<id> gave, changed:
+   lines keep their {#id} markers, so questions keep their answers. Dropping
+   a question that already has answers is refused unless force is true,
+   because the answers stop showing (they stay stored, keyed by the old id). */
+async function update(req: Request, user: string, id: string){
+  const row = await ownForm(user, id);
+  if (!row) return fail(404, 'no form of yours with that id');
+  const b = await body(req);
+  const changes: Record<string, unknown> = {};
+  let warnings: string[] = [];
+  let doc = row.doc;
+
+  if (typeof b.markdown === 'string' && b.markdown.trim()) {
+    const built = formFromMarkdown(b.markdown);
+    if (!built.form.blocks.length) return fail(400, 'no blocks: the markdown has nothing to make a form from');
+    const merged = mergeForm(row.doc, built.spec, built.form);
+    warnings = built.warnings.concat(merged.warnings);
+    const removedIds = merged.removed.map((r: {id: string}) => r.id);
+    if (removedIds.length) {
+      const {data: subs} = await db.from('submissions').select('answers').eq('form_id', id);
+      const answered = merged.removed.map((r: {id: string, label: string}) => ({
+        id: r.id, label: r.label,
+        answers: (subs || []).filter(s => { const v = (s.answers || {})[r.id];
+          return v !== undefined && v !== null && v !== '' && !(Array.isArray(v) && !v.length); }).length,
+      })).filter((r: {answers: number}) => r.answers > 0);
+      if (answered.length && b.force !== true) {
+        return json({error: 'this edit removes questions that have answers; their answers would stop showing. '
+          + 'Keep their {#id} lines, or send {"markdown": ..., "force": true} to remove them anyway.',
+          removes: answered}, 409);
+      }
+      for (const r of merged.removed) warnings.push(`removed "${(r.label || r.type).split('\n')[0]}"`);
+    }
+    doc = merged.form;
+    changes.doc = doc; changes.title = doc.title;
+  }
+  if (typeof b.published === 'boolean') { changes.published = b.published; doc = {...doc, published: b.published}; changes.doc = doc; }
+  if (!Object.keys(changes).length) return fail(400, 'nothing to change: send markdown, published, or both');
+
+  const {error} = await db.from('forms').update(changes).eq('id', id).eq('owner', user);
+  if (error) return fail(500, error.message);
+  const published = typeof b.published === 'boolean' ? b.published : row.published;
+  return json({id, title: doc.title, published, ...links(id), warnings, markdown: toMarkdown(doc, {ids: true})});
+}
+
 async function list(user: string){
   const {data, error} = await db.from('forms').select('id, doc, published, updated_at')
     .eq('owner', user).order('updated_at', {ascending: false});
@@ -129,7 +189,7 @@ async function one(user: string, id: string){
   const row = await ownForm(user, id);
   if (!row) return fail(404, 'no form of yours with that id');
   return json({id, title: row.doc.title, published: row.published, updated_at: row.updated_at,
-    ...links(id), markdown: toMarkdown(row.doc)});
+    ...links(id), markdown: toMarkdown(row.doc, {ids: true})});
 }
 
 async function responses(user: string, id: string){
@@ -163,9 +223,11 @@ Deno.serve(async req => {
     if (path.length === 1 && req.method === 'POST') return await create(req, user);
     if (path.length === 1 && req.method === 'GET') return await list(user);
     if (path.length === 2 && req.method === 'GET') return await one(user, path[1]);
+    if (path.length === 2 && (req.method === 'PUT' || req.method === 'PATCH')) return await update(req, user, path[1]);
     if (path.length === 3 && req.method === 'GET') return await responses(user, path[1]);
     return fail(405, `${req.method} is not used on this path`);
   } catch (e) {
+    if (e instanceof HttpError) return fail(e.status, e.message);
     return fail(500, String((e as Error)?.message || e));
   }
 });

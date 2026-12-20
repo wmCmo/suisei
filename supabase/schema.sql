@@ -164,3 +164,4 @@ grant usage on schema public to service_role;
 grant select, update (last_used_at) on public.api_tokens  to service_role;
 grant select, insert                on public.forms       to service_role;
 grant select                        on public.submissions to service_role;
+grant update (doc, title, published) on public.forms to service_role;

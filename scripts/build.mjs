@@ -106,7 +106,7 @@ const MODULE_LINE = /^if \(typeof module !== 'undefined'\).*$/m;
 if (!MODULE_LINE.test(markdown)) { console.error('src/markdown.js lost its module.exports line'); process.exit(1); }
 await writeFile(resolve(root, 'supabase/functions/_shared/markdown.js'),
   '// GENERATED from src/markdown.js by scripts/build.mjs. Edit that file instead.\n'
-  + markdown.replace(MODULE_LINE, 'export { parseMarkdown, toMarkdown, MARKDOWN_GUIDE };'), 'utf8');
+  + markdown.replace(MODULE_LINE, 'export { parseMarkdown, toMarkdown, mergeForm, MARKDOWN_GUIDE };'), 'utf8');
 
 const out = [
   ['index.html', fill(landing)],     // the landing page is what / serves
