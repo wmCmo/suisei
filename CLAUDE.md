@@ -66,6 +66,19 @@ The repo is `wmCmo/suisei`, and `gh`'s active account flips back to `zach-ct` on
 its own. A push as the wrong account gives `404 Repository not found`, which
 reads like a bad URL. `gh auth switch --user wmCmo` first.
 
+## The Supabase CLI waits for a yes it never gets
+
+Run `npx supabase@latest` with `$env:CI="1"` and `--remote=<project ref>`. A write
+(`db query -f file.sql`) or a deploy also needs `--yes`, or it stops at a prompt
+that a non-interactive shell can't answer. The agent function deploys with
+`functions deploy agent --no-verify-jwt --use-api --yes`; without
+`--no-verify-jwt` every call with a Suisei token is refused before the
+function runs, because a Suisei token isn't a Supabase JWT.
+
+A 401 from the agent with a token that should work: check the token's shape
+first (`suisei_` prefix). A missing `service_role` grant used to look the same,
+until the lookup started throwing (20 Dec 2026).
+
 ## Deploys are cached
 
 GitHub Pages serves the previous `index.html` from the browser cache for a while
