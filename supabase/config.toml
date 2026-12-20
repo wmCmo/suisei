@@ -1,0 +1,7 @@
+# Only what this repo needs from the Supabase CLI: deploy settings for the
+# agent function. The schema is run by hand from supabase/ (see the README).
+project_id = "ygdzcaneqpgkuumibtga"
+
+[functions.agent]
+# the agent's token is Suisei's own, not a Supabase JWT; the function checks it
+verify_jwt = false

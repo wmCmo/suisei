@@ -425,13 +425,67 @@ const store = {
     // on success the browser leaves for Google and comes back signed in
     return error ? {ok:false, message:error.message} : {ok:true};
   },
-  async signOut(){ if(sb) await sb.auth.signOut(); this.counts = {}; this.remote = []; render(); },
+  async signOut(){ if(sb) await sb.auth.signOut(); this.counts = {}; this.remote = []; this.tokens = null; render(); },
+
+  /* Agent tokens (supabase/functions/agent). The token is made here, shown
+     once, and only its SHA-256 goes to the table, so neither the table nor
+     this page can show it again. */
+  tokens:null,
+  async loadTokens(){
+    if(!sb || !this.user) return;
+    const {data, error} = await sb.from('api_tokens').select('id,name,created_at,last_used_at')
+      .order('created_at',{ascending:false});
+    if(error){ this.lastError = error.message; this.tokens = []; }
+    else this.tokens = data || [];
+    render();
+  },
+  async makeToken(){
+    // 32 letters from a 32-letter alphabet: 160 bits
+    const bytes = new Uint8Array(32); crypto.getRandomValues(bytes);
+    const token = 'suisei_' + Array.from(bytes, x => ID_ALPHABET[x & 31]).join('');
+    const name = 'Agent ' + new Date().toISOString().slice(0, 10);
+    const {error} = await sb.from('api_tokens').insert({name, hash: await sha256Hex(token)});
+    if(error) return {ok:false, message:error.message};
+    await this.loadTokens();
+    return {ok:true, token};
+  },
+  async revokeToken(id){
+    const {error} = await sb.from('api_tokens').delete().eq('id', id);
+    if(error) toast(error.message);
+    await this.loadTokens();
+  },
 };
+async function sha256Hex(text){
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2,'0')).join('');
+}
+const agentBase = () => CFG.url ? CFG.url.replace(/\/$/, '') + '/functions/v1/agent' : '';
+/* what "Copy setup for an agent" hands over: everything a model needs to
+   make a form on its own, the token included, since this is the one moment
+   the page still knows it */
+function agentSetup(token){
+  const base = agentBase();
+  return `You can make and read forms in Suisei, Zach's form app, through its API.
+
+Base URL: ${base}
+Header on every call: Authorization: Bearer ${token}
+
+Make a form: POST ${base}/forms with the markdown below as the body (Content-Type: text/markdown).
+It is published at once; send JSON {"markdown": "...", "draft": true} to keep it a draft.
+The reply has form_url (send this to people; add &name=value to fill a hidden field),
+results_url (Zach opens it to read responses), and warnings about lines that were skipped or changed.
+List forms: GET ${base}/forms
+One form as markdown: GET ${base}/forms/<id>
+Responses: GET ${base}/forms/<id>/responses
+GET ${base} returns this help.
+
+${MARKDOWN_GUIDE}`;
+}
 
 /* ============================ app state ============================ */
 const state = {view:'home', formId:null, sel:null, focus:null, menu:null, panel:null,
   dirtyUntil:0, page:0, step:0, hist:[], answers:{}, bad:{}, done:false, rows:null, confirmDel:null, confirmSub:null, openSub:null,
-  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null, mdText:''};
+  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null, mdText:'', newToken:null, confirmToken:null};
 // a form is either yours or one you are visiting; everything that resolves an
 // id must go through here, or a respondent's link lands on an empty workspace
 const formById = id => store.forms[id] || store.visiting[id];
@@ -1359,6 +1413,25 @@ function renderSub(){
   layer.appendChild(scrim); layer.appendChild(sheet);
 }
 
+function tokenSection(){
+  if(!store.sb) return '';
+  if(store.tokens === null){ store.tokens = []; store.loadTokens(); }
+  const when = s => s ? new Date(s).toLocaleDateString() : 'never';
+  const rows = store.tokens.map(t=>`<div class="tokrow">
+      <div class="tokname"><strong>${esc(t.name)}</strong><span>used ${esc(when(t.last_used_at))}</span></div>
+      <button class="x" data-act="revoke-token" data-id="${esc(t.id)}">${state.confirmToken===t.id?'Revoke?':'Revoke'}</button>
+    </div>`).join('');
+  const fresh = state.newToken ? `<div class="toknew">
+      <p class="note">Copy it now. Suisei keeps only a fingerprint of it, so it cannot show it again.</p>
+      <div class="link"><code id="newtoken">${esc(state.newToken)}</code><button class="btn ghost" data-act="copy-token" aria-label="Copy the token">${I.copy}</button></div>
+      <button class="btn primary" style="width:100%;justify-content:center;margin-top:var(--sp-2)" data-act="copy-agent-setup">${I.copy}Copy setup for an agent</button>
+    </div>` : '';
+  return `<div class="fld" style="margin-top:var(--sp-4)"><label>Agent tokens</label>
+      ${fresh}${rows}
+      <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-2)" data-act="make-token">Make a token</button>
+      <p class="note" style="margin-top:var(--sp-2)">A token lets an agent make forms from markdown and read their responses as you, without signing in. Revoke it to stop it.</p>
+    </div>`;
+}
 function renderPanel(){
   const f = form();
   // the account panel belongs to the app, not to a form, so it opens on the
@@ -1386,7 +1459,8 @@ function renderPanel(){
     p.innerHTML = `<h4>${signedIn?'Signed in':'Sign in'}</h4>
       ${signedIn
         ? `<p class="note">You are signed in as <strong>${esc(store.user.email||'')}</strong>. Forms you build are saved to your project, and only you can read the responses.</p>
-           <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-3)" data-act="signout">Sign out</button>`
+           <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-3)" data-act="signout">Sign out</button>
+           ${tokenSection()}`
         : `<p class="note">Signing in is what lets a form leave this device. Until then your forms stay in this browser, while answers people send still reach the project.</p>
            <button class="btn ghost" style="width:100%;justify-content:center;margin-top:var(--sp-3)" data-act="google">${I.google}Continue with Google</button>`}
       ${store.lastError?`<p class="note" style="margin-top:var(--sp-3);color:var(--warn)">Last error from the project: ${esc(store.lastError)}</p>`:''}`;
@@ -1593,10 +1667,27 @@ document.addEventListener('click', async e=>{
       store.signIn().then(r => { if(!r.ok) { toast(r.message); a.disabled = false; } });
       break;
     }
-    case 'signout': store.signOut().then(()=>{ state.panel=null; toast('Signed out'); render(); }); break;
+    case 'signout': state.newToken = null; store.signOut().then(()=>{ state.panel=null; toast('Signed out'); render(); }); break;
     case 'customize': state.panel = state.panel==='customize'?null:'customize'; render(); break;
     case 'share': state.panel = state.panel==='share'?null:'share'; render(); break;
-    case 'close-panel': state.panel = null; render(); break;
+    case 'close-panel': state.panel = null; state.newToken = null; render(); break;
+    case 'make-token': {
+      a.disabled = true;
+      store.makeToken().then(r => {
+        if(!r.ok){ toast(r.message); a.disabled = false; return; }
+        state.newToken = r.token; render();
+      });
+      break;
+    }
+    case 'copy-token': copy(state.newToken || ''); break;
+    case 'copy-agent-setup': copy(agentSetup(state.newToken || '<token>')); break;
+    case 'revoke-token': {
+      const id = a.dataset.id;
+      if(state.confirmToken !== id){ state.confirmToken = id; render();
+        setTimeout(()=>{ if(state.confirmToken===id){ state.confirmToken = null; render(); } }, 6000); }
+      else { state.confirmToken = null; store.revokeToken(id).then(()=>toast('Token revoked')); }
+      break;
+    }
     case 'th': {
       const k = a.dataset.k; let v = a.dataset.v;
       if(k==='radius') v = Number(v);
@@ -2197,10 +2288,32 @@ function fromHash(){
 window.addEventListener('hashchange', ()=>{ if(fromHash()) render(); });
 window.addEventListener('resize', ()=>{ if(state.menu) closeMenu(); });
 
+/* ?results=<id> opens a form's responses: the link the agent API hands back.
+   Signing in leaves for Google and returns without the query string, so the
+   id waits in sessionStorage across that trip. */
+const RESULTS_KEY = 'suisei.results';
+function openResults(){
+  let id = '';
+  try{ id = new URLSearchParams(location.search).get('results') || ''; }catch(e){}
+  try{ if(id) sessionStorage.setItem(RESULTS_KEY, id); else id = sessionStorage.getItem(RESULTS_KEY) || ''; }catch(e){}
+  if(!id) return false;
+  const forget = () => { try{ sessionStorage.removeItem(RESULTS_KEY); }catch(e){} };
+  if(store.forms[id] && canEdit(store.forms[id])){ forget(); go('responses', id); return true; }
+  if(store.sb && !store.user){
+    swapUrl(location.pathname);
+    state.panel = 'account'; render(); toast('Sign in to read the responses');
+    return true;
+  }
+  forget(); swapUrl(location.pathname);
+  toast('That form is not in your workspace'); go('home');
+  return true;
+}
+
 /* boot */
 const original = store.boot.bind(store);
 store.boot = async function(){
   await original();
+  if(openResults()) return;
   if(fromHash()) render();
 };
 if(bar && stage) store.boot();

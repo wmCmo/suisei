@@ -272,6 +272,12 @@ select.fi{background-position:right var(--sp-3) center;padding-right:var(--sp-6)
 .mdsum .mdtitle{margin:0;font-weight:600;font-size:var(--fs-body);line-height:var(--lh-body)}
 .mdsum .note{margin:0}
 .mdwarn{margin:var(--sp-2) 0 0;padding-left:var(--sp-4);color:var(--warn);font-size:var(--fs-label);line-height:var(--lh-label)}
+.tokrow{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2) 0;border-bottom:1px solid var(--line)}
+.tokname{flex:1;min-width:0;display:flex;flex-direction:column}
+.tokname strong{font-weight:500;font-size:var(--fs-label);line-height:var(--lh-label)}
+.tokname span{color:var(--muted);font-size:var(--fs-micro);line-height:var(--lh-micro)}
+.toknew{margin-bottom:var(--sp-2)}
+.toknew code{word-break:break-all}
 .panel h4{margin:0 0 var(--sp-3);font-size:var(--fs-ask);line-height:var(--lh-ask);font-weight:600}
 .panel .fld{margin-bottom:var(--sp-3)}
 .panel label{display:block;font-size:var(--fs-micro);line-height:var(--lh-micro);font-weight:500;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);margin-bottom:var(--sp-1)}

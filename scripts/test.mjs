@@ -27,7 +27,7 @@ const SRC = `${src('markdown.js')}\n;\n${src('app.js')}`;
 const EXPORTS = `
 ;globalThis.__t = { undoStack, store, state, canEdit, formById, condsOf, upgrade,
   groupTrue, truthy, condTrue, dropWhen, pruneEmpty, whensOf, formId, subList, csv,
-  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown };
+  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown, openResults, sha256Hex, agentSetup };
 ;globalThis.__strict = (function(){ return this === undefined; })();`;
 
 function load(){
@@ -58,6 +58,9 @@ function load(){
     cancelAnimationFrame: noop,
     CSS: { supports: () => false },
     crypto: globalThis.crypto,
+    URLSearchParams, TextEncoder,
+    sessionStorage: (() => { const s = new Map(); return { getItem: k => s.has(k) ? s.get(k) : null,
+      setItem: (k, v) => s.set(k, String(v)), removeItem: k => s.delete(k) }; })(),
     fetch: () => Promise.reject(new Error('no network in tests')),
     // saveForm queues a 600 ms Supabase write that is a no-op without a
     // client; unref it so it never holds the process open
@@ -620,6 +623,81 @@ test('markdown: the guide an agent is given parses cleanly, every type it names 
     const q = t.parseMarkdown(`# T\nQ ${tag}\n- a`).blocks[0];
     assert.notEqual(q.type, 'short_text', `${tag} was not read as a type`);
   }
+});
+
+/* ================= 9. the agent function's copies ================= */
+const sharedDir = resolve(import.meta.dirname, '..', 'supabase', 'functions', '_shared');
+const sharedUrl = f => 'file:///' + resolve(sharedDir, f).replace(/\\/g, '/');
+const noIds = x => JSON.parse(JSON.stringify(x, (k, v) =>
+  k === 'id' ? 'ID' : (k === 'createdAt' || k === 'updatedAt') ? undefined : v));
+
+test('agent: the generated parser is the current src/markdown.js (run the build)', () => {
+  const gen = readFileSync(resolve(sharedDir, 'markdown.js'), 'utf8');
+  const body = src('markdown.js').replace(/^if \(typeof module !== 'undefined'\).*$/m, '').trim();
+  assert.ok(gen.replace(/^export \{.*$/m, '').includes(body), 'supabase/functions/_shared/markdown.js is stale');
+});
+
+test('agent: the server builds the same form as the editor, ids aside', async () => {
+  const { formFromMarkdown: server } = await import(sharedUrl('form.js'));
+  const { __t: t } = load();
+  const md = `# Every type\n## Head\n> Para\nA\nB [long] *\nC [number]\nD [email]\nE [phone]\nF [link]\nG [date]\nH [file]
+I [rating]\nJ [scale 7: lo / hi]\nK\n( ) x\nL\n[ ] y\nM [dropdown]\n- z\n---\n***\nhidden: a, b`;
+  const fromApp = plain(t.formFromMarkdown(md));
+  const fromServer = server(md);
+  same(noIds(fromServer), noIds(fromApp));
+  assert.match(fromServer.form.id, /^f[abcdefghijkmnpqrstuvwxyz23456789]{16}$/);
+});
+
+test('agent: answers read back by question label, choices as text, repeats numbered', async () => {
+  const { readableAnswers } = await import(sharedUrl('form.js'));
+  const f = { blocks:[
+    {id:'h', type:'text', label:'intro'},
+    {id:'a', type:'short_text', label:'Name'},
+    {id:'b', type:'choice', label:'Pick', options:[{id:'o1', text:'One'}, {id:'o2', text:'Two'}]},
+    {id:'c', type:'checkboxes', label:'Pick', options:[{id:'k1', text:'A'}, {id:'k2', text:'B'}]},
+    {id:'d', type:'rating', label:'Stars'},
+    {id:'e', type:'long_text', label:''},
+  ]};
+  assert.deepStrictEqual(readableAnswers(f, {a:'Zach', b:'o2', c:['k1','k2'], d:4}),
+    {Name:'Zach', Pick:'Two', 'Pick (2)':['A','B'], Stars:4, 'Untitled question':null});
+});
+
+test('results link: ?results=<id> opens your form\'s responses', () => {
+  const ctx = load(); const t = ctx.__t;
+  t.store.forms.fR = { id:'fR', title:'R', blocks:[], logic:[], hidden:[] };
+  ctx.location.search = '?results=fR';
+  assert.equal(t.openResults(), true);
+  assert.equal(t.state.view, 'responses');
+  assert.equal(t.state.formId, 'fR');
+  assert.equal(ctx.sessionStorage.getItem('suisei.results'), null, 'kept the id after using it');
+});
+
+test('results link: a form not in the workspace goes home, and nothing waits', () => {
+  const ctx = load(); const t = ctx.__t;
+  ctx.location.search = '?results=fNOPE';
+  ctx.toast = () => {};
+  assert.equal(t.openResults(), true);
+  assert.equal(t.state.view, 'home');
+  assert.equal(ctx.sessionStorage.getItem('suisei.results'), null);
+});
+
+test('results link: no parameter and nothing waiting does nothing', () => {
+  const ctx = load();
+  assert.equal(ctx.__t.openResults(), false);
+});
+
+test('agent tokens: the stored hash is the SHA-256 the function computes', async () => {
+  const { __t: t } = load();
+  const { createHash } = await import('node:crypto');
+  const tok = 'suisei_abc';
+  assert.equal(await t.sha256Hex(tok), createHash('sha256').update(tok).digest('hex'));
+});
+
+test('agent setup: carries the token and the whole markdown guide', () => {
+  const ctx = load();
+  const s = ctx.__t.agentSetup('suisei_TOKEN');
+  assert.ok(s.includes('Authorization: Bearer suisei_TOKEN'));
+  assert.ok(s.endsWith(vm.runInContext('MARKDOWN_GUIDE', ctx)));
 });
 
 /* ============================== run ============================== */
