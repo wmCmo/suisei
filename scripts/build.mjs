@@ -13,10 +13,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (f) => readFile(resolve(root, f), 'utf8');
 const strict = process.argv.includes('--strict');
 
-const [page, landing, states, privacy, tokens, app, js] = await Promise.all([
+const [page, landing, states, privacy, tokens, app, markdown, appJs] = await Promise.all([
   read('src/page.html'), read('src/landing.html'), read('src/states.html'),
-  read('src/privacy.html'), read('src/tokens.css'), read('src/app.css'), read('src/app.js'),
+  read('src/privacy.html'), read('src/tokens.css'), read('src/app.css'),
+  read('src/markdown.js'), read('src/app.js'),
 ]);
+// markdown.js goes first: app.js calls its parser. A "use strict" only counts
+// at the very top of a script, so markdown.js opens with one too; without it
+// the whole app would quietly run in sloppy mode.
+const js = `${markdown.trim()}\n;\n${appJs.trim()}`;
 
 /* The project URL and the publishable key are inlined into the built page.
    They are meant to be public -- row level security is what protects the

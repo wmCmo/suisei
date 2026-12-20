@@ -93,6 +93,20 @@ function newForm(title, blocks, logic){
     theme:{accent:ACCENTS[0], font:'sans', align:'left', radius:10, bg:'auto', runner:'grid', submit:'Submit', thanks:'Thanks for filling this out.'},
     createdAt:Date.now(), updatedAt:Date.now()};
 }
+/* A form from markdown (src/markdown.js): the parser gives a spec without
+   ids, and the form is built here with the same block() the editor uses, so
+   it gets the same defaults as one made by hand. */
+function formFromMarkdown(md){
+  const spec = parseMarkdown(md);
+  const blocks = spec.blocks.map(({options, ...rest}) => {
+    const b = block(rest.type, rest.label, rest);
+    if(options) b.options = options.map(text => ({id:uid('o'), text}));
+    return b;
+  });
+  const f = newForm(spec.title, blocks);
+  f.hidden = spec.hidden.map(name => ({id:uid('h'), name}));
+  return {form:f, warnings:spec.warnings};
+}
 const TEMPLATES = {
   contact:()=>newForm('Contact us',[
     block('text','Tell us what you need and we will get back within one business day.'),

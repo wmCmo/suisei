@@ -84,6 +84,28 @@ the answer is substituted while the form is being filled: `Nice to meet you,
 first referenced, so renaming the question later does not break it. An `@word`
 that matches no question is left alone, which keeps email addresses intact.
 
+**Markdown** — a form can be written as plain text, which is how an agent makes
+one. `src/markdown.js` reads and writes it; the editor and an agent API come next.
+
+```
+# Hashigo feedback
+What happened? [long] *
+Email, if you'd like a reply [email]
+How often do you study?
+( ) Every day
+( ) Now and then
+hidden: version, device
+```
+
+One line per block. A tag at the end sets the type (`[long]`, `[email]`,
+`[number]`, `[phone]`, `[link]`, `[date]`, `[file]`, `[rating 7]`,
+`[scale 10: Not likely / Very likely]`, `[dropdown]`), `*` makes it required, and
+no tag means a short answer. Options go under their question: `( )` one choice,
+`[ ]` several, `-` under a `[dropdown]`. `##` and `###` are headings, `>` is a
+text block, `---` a page break, `***` a divider. Logic has no markdown yet, so a
+form that has rules says so in a comment when written out. Mistakes come back as
+warnings with a line number instead of being guessed at.
+
 **Form icon** — each form can carry an icon, shown on its card, in the editor,
 and above the title of the form itself. The set is
 [Fluent Emoji](https://github.com/microsoft/fluentui-emoji) by Microsoft, MIT

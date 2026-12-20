@@ -21,11 +21,14 @@ import { resolve } from 'node:path';
    source in memory — never on disk — to hand the names the tests need back
    out as ctx.__t. Functions such as render() are reachable on ctx directly
    and can be replaced there; the app's own calls see the replacement. */
-const SRC = readFileSync(resolve(import.meta.dirname, '..', 'src', 'app.js'), 'utf8');
+// combined the way scripts/build.mjs combines them: markdown.js first
+const src = f => readFileSync(resolve(import.meta.dirname, '..', 'src', f), 'utf8').trim();
+const SRC = `${src('markdown.js')}\n;\n${src('app.js')}`;
 const EXPORTS = `
 ;globalThis.__t = { undoStack, store, state, canEdit, formById, condsOf, upgrade,
   groupTrue, truthy, condTrue, dropWhen, pruneEmpty, whensOf, formId, subList, csv,
-  rules, ID_ALPHABET };`;
+  rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown };
+;globalThis.__strict = (function(){ return this === undefined; })();`;
 
 function load(){
   const noop = () => {};
@@ -451,6 +454,155 @@ test('csv: parses back to the right grid (header, input columns only, hidden fie
     ['2026-10-29 14:07', 'a, b and "c"', 'Yes, "really"', 'A, B', 'line one\nline two', 'mail'],
     ['2026-10-30 09:05', 'plain', 'No', '', '', ''],
   ]);
+});
+
+/* ================= 8. markdown ================= */
+test('the combined script still runs in strict mode', () => {
+  const ctx = load();
+  assert.equal(ctx.__strict, true);
+});
+
+const FEEDBACK = `# Hashigo feedback
+What happened? [long] *
+Email, if you'd like a reply [email]
+hidden: version, device
+`;
+
+test('markdown: the Hashigo feedback form', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown(FEEDBACK);
+  same(s, { title:'Hashigo feedback', hidden:['version','device'], warnings:[], blocks:[
+    { type:'long_text', label:'What happened?', required:true },
+    { type:'email', label:"Email, if you'd like a reply", required:false },
+  ]});
+});
+
+test('markdown: * and the tag in either order; untagged is a short answer', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown('# T\nA [number] *\nB * [number]\nC\nD? *');
+  same(s.blocks.map(b => [b.type, b.label, b.required]), [
+    ['number','A',true], ['number','B',true], ['short_text','C',false], ['short_text','D?',true],
+  ]);
+});
+
+test('markdown: option marks pick choice, checkboxes and dropdown', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown(`# T
+How often? *
+( ) Daily
+( ) Weekly
+Which devices?
+[ ] Phone
+[] Laptop
+Country [dropdown]
+- Japan
+- Thailand`);
+  same(s.blocks.map(b => [b.type, b.options]), [
+    ['choice', ['Daily','Weekly']], ['checkboxes', ['Phone','Laptop']], ['dropdown', ['Japan','Thailand']],
+  ]);
+  same(s.warnings, []);
+});
+
+test('markdown: layout blocks, paragraphs and page breaks', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown('# T\n## About you\n> line one\n> line two\n\n> new para\n---\n### Small\n***');
+  same(s.blocks, [
+    { type:'h1', label:'About you' }, { type:'text', label:'line one\nline two' },
+    { type:'text', label:'new para' }, { type:'page', label:'' },
+    { type:'h2', label:'Small' }, { type:'divider', label:'' },
+  ]);
+});
+
+test('markdown: scale and rating arguments', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown('# T\nLikely? [scale 1-10: Not likely / Very likely]\nStars [rating 7]\nBad [scale 40]');
+  same(s.blocks.slice(0, 2), [
+    { type:'scale', label:'Likely?', required:false, max:10, left:'Not likely', right:'Very likely' },
+    { type:'rating', label:'Stars', required:false, max:7 },
+  ]);
+  assert.equal(s.warnings.length, 1);
+  assert.match(s.warnings[0], /^line 4: \[scale 40\]/);
+});
+
+test('markdown: mistakes become warnings, not guesses', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown('( ) orphan\n# T\nAge [number]\n( ) ten\nhidden: ok, bad name, ok\nPick [choice]');
+  assert.equal(s.title, 'T');
+  same(s.warnings.map(w => w.replace(/^line \d+: /, '')), [
+    'option "orphan" has no question above it',
+    'option "ten" under a [number] question',
+    'hidden field "bad name": use letters, digits, _ and - only',
+    'hidden field "ok" twice',
+    '"Pick" is a choice question with no options',
+  ]);
+  same(s.hidden, ['ok']);
+});
+
+test('markdown: an unknown bracket stays in the label; comments are ignored', () => {
+  const { __t: t } = load();
+  const s = t.parseMarkdown('<!-- note\nstill note -->\n# T\nUse [brackets] here [note]');
+  same(s.blocks, [{ type:'short_text', label:'Use [brackets] here [note]', required:false }]);
+});
+
+test('markdown: formFromMarkdown builds a real form with ids and defaults', () => {
+  const { __t: t } = load();
+  const { form: f, warnings } = t.formFromMarkdown(FEEDBACK + 'Pick\n( ) A\n( ) B\n');
+  same(warnings, []);
+  assert.match(f.id, /^f[a-z2-9]{16}$/);
+  assert.equal(f.published, false);
+  same(f.hidden.map(h => h.name), ['version', 'device']);
+  assert.ok(f.hidden.every(h => h.id));
+  same(f.blocks.map(b => b.type), ['long_text', 'email', 'choice']);
+  assert.equal(f.blocks[1].placeholder, 'name@example.com', 'block() defaults applied');
+  same(f.blocks[2].options.map(o => o.text), ['A', 'B']);
+  assert.equal(new Set(f.blocks.map(b => b.id)).size, 3);
+  assert.ok(f.theme && f.theme.submit, 'newForm() theme present');
+});
+
+test('markdown: round trip keeps every block a person reads', () => {
+  const { __t: t } = load();
+  const md = `# Survey
+
+## About you
+> Two lines
+> of text
+
+> Another paragraph
+
+Name *
+Age [number]
+How often? *
+( ) Daily
+( ) Weekly
+Devices
+[ ] Phone
+[ ] Laptop
+Country [dropdown]
+- Japan
+---
+Likely? [scale 10: Not likely / Very likely]
+Stars [rating]
+Site [link]
+***
+When [date] *
+
+hidden: source, plan
+`;
+  const { form } = t.formFromMarkdown(md);
+  assert.equal(t.toMarkdown(form), md);
+});
+
+test('markdown: toMarkdown says when logic was left out', () => {
+  const { __t: t } = load();
+  const md = t.toMarkdown({ ...logicForm(), logic:[r1()] });
+  assert.match(md, /<!-- 1 logic rule not shown/);
+  assert.equal(t.parseMarkdown(md).warnings.length, 0, 'the comment reads back as nothing');
+});
+
+test('markdown: a stored form with an empty choice list keeps its type on the way back', () => {
+  const { __t: t } = load();
+  const md = t.toMarkdown({ title:'T', blocks:[{ id:'x', type:'checkboxes', label:'Pick', options:[] }] });
+  assert.equal(t.parseMarkdown(md).blocks[0].type, 'checkboxes');
 });
 
 /* ============================== run ============================== */
