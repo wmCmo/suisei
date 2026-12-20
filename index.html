@@ -782,9 +782,9 @@ details.full .cmd{margin:0 var(--sp-4) var(--sp-4)}
           <div class="cmd"><span class="clabel">Windows · PowerShell</span><button class="cp" type="button">Copy</button><pre>$d = "$HOME\.claude\skills\suisei-forms"; New-Item -ItemType Directory -Force $d | Out-Null
 Invoke-WebRequest https://wmcmo.github.io/suisei/skills/suisei-forms/SKILL.md -OutFile "$d\SKILL.md"</pre></div>
           <div class="cmd"><span class="clabel">macOS · Linux</span><button class="cp" type="button">Copy</button><pre>mkdir -p ~/.claude/skills/suisei-forms && curl -fsSL https://wmcmo.github.io/suisei/skills/suisei-forms/SKILL.md -o ~/.claude/skills/suisei-forms/SKILL.md</pre></div>
-          <p style="margin-top:var(--sp-3)">Then, with the token copied, save it without it ever showing on screen:</p>
-          <div class="cmd"><span class="clabel">Windows · PowerShell</span><button class="cp" type="button">Copy</button><pre>[Environment]::SetEnvironmentVariable('SUISEI_TOKEN', (Get-Clipboard).Trim(), 'User')</pre></div>
-          <div class="cmd"><span class="clabel">macOS</span><button class="cp" type="button">Copy</button><pre>echo "export SUISEI_TOKEN=$(pbpaste)" >> ~/.zshrc</pre></div>
+          <p style="margin-top:var(--sp-3)">Then save the token. Run this and paste the token when it asks; it stays hidden as you paste:</p>
+          <div class="cmd"><span class="clabel">Windows · PowerShell</span><button class="cp" type="button">Copy</button><pre>$s = Read-Host 'Suisei token' -AsSecureString; [Environment]::SetEnvironmentVariable('SUISEI_TOKEN', [Net.NetworkCredential]::new('', $s).Password, 'User')</pre></div>
+          <div class="cmd"><span class="clabel">macOS · Linux</span><button class="cp" type="button">Copy</button><pre>read -rs -p 'Suisei token: ' t && echo "export SUISEI_TOKEN=$t" >> ~/.zshrc && unset t</pre></div>
         </div>
         <div class="dcard rv">
           <h3>Any other agent</h3>
