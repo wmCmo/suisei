@@ -237,8 +237,21 @@ const store = {
     const cached = this.readLocal();
     if(cached.forms) this.forms = cached.forms;
     if(cached.subs) this.subs = cached.subs;
+    /* A link that names a form is a respondent arriving, and the URL says so
+       with no fetch at all — so settle the view before the first paint. Left
+       until the form had loaded, that first paint was the workspace: somebody
+       else's forms and a button to write a new one, shown for as long as the
+       session and the form took to come back. */
+    const token = readLink().token;
+    const wantedId = token.startsWith('form-') ? token.slice(5) : '';
+    if(wantedId && !fromHash()) state.awaiting = wantedId;
     render();
-    if(!sb){ this.ready = true; render(); if(fromHash()) render(); return; }
+    if(!sb){
+      this.ready = true;
+      // nothing here can fetch it, so a form not already on this device is gone
+      if(state.awaiting){ state.missing = state.awaiting; state.awaiting = null; }
+      render(); return;
+    }
     try{
       const {data} = await sb.auth.getSession();
       this.user = data && data.session ? data.session.user : null;
@@ -253,10 +266,8 @@ const store = {
     await this.loadForms();
     await this.pruneVisits();
     this.loadCounts();
-    const wanted = readLink().token;
-    if(wanted.startsWith('form-')) await this.loadForm(wanted.slice(5));
+    if(wantedId) await this.loadForm(wantedId);
     render();
-    if(fromHash()) render();
   },
 
   /* The workspace is yours alone: it asks only for forms you own. A form
@@ -310,7 +321,7 @@ const store = {
     const data = await this.fetchPublished(id);
     const doc = data && data[0] && data[0].doc;
     if(doc && doc.id){ this.visiting[doc.id] = doc; render(); }
-    else { state.missing = id; render(); }        // unpublished, or gone
+    else { state.awaiting = null; state.missing = id; render(); }   // unpublished, or gone
   },
 
   /* Filling a form used to leave it in the workspace: the same bucket held
@@ -327,7 +338,10 @@ const store = {
     const visits = [];
     for(const id of ids){
       const rows = await this.fetchPublished(id);
-      if(rows.length) visits.push(id);
+      if(!rows.length) continue;
+      visits.push(id);
+      // on screen right now: keep it open as a visit, or the page drops to home
+      if(id === state.formId && rows[0].doc) this.visiting[id] = rows[0].doc;
     }
     if(!visits.length) return;
     visits.forEach(id => { delete this.forms[id]; delete this.counts[id]; });
@@ -511,7 +525,7 @@ ${MARKDOWN_GUIDE}`;
 /* ============================ app state ============================ */
 const state = {view:'home', formId:null, sel:null, focus:null, menu:null, panel:null,
   dirtyUntil:0, page:0, step:0, hist:[], answers:{}, bad:{}, done:false, rows:null, confirmDel:null, confirmSub:null, openSub:null,
-  hidden:{}, testHidden:{}, emojiQ:'', missing:null, runner:null, mdText:'', mdEdit:null, newToken:null, confirmToken:null};
+  hidden:{}, testHidden:{}, emojiQ:'', missing:null, awaiting:null, runner:null, mdText:'', mdEdit:null, newToken:null, confirmToken:null};
 // a form is either yours or one you are visiting; everything that resolves an
 // id must go through here, or a respondent's link lands on an empty workspace
 const formById = id => store.forms[id] || store.visiting[id];
@@ -944,11 +958,20 @@ function restoreFocus(snap){
 
 /* ============================ render: shell ============================ */
 function render(){
+  // the form a link named has arrived, whichever read brought it: open it
+  if(state.awaiting && formById(state.awaiting)){ state.awaiting = null; fromHash(); }
   const f = form();
   // a link naming a form this visitor cannot see says so, rather than
   // dropping them on a workspace that is not theirs
   if(state.missing && !formById(state.missing)){
     bar.innerHTML = renderBar(); stage.innerHTML = renderMissing();
+    layer.querySelectorAll('.panel,.scrim,.subsheet').forEach(n=>n.remove());
+    return;
+  }
+  // the URL named a form that has not arrived yet: hold here, rather than
+  // paint the workspace at somebody who came to answer it
+  if(state.awaiting){
+    bar.innerHTML = renderBar(); stage.innerHTML = renderLoading();
     layer.querySelectorAll('.panel,.scrim,.subsheet').forEach(n=>n.remove());
     return;
   }
@@ -969,6 +992,9 @@ function render(){
   if(state.view==='build') afterBuild();
   restoreFocus(directed ? null : snap);
 }
+function renderLoading(){
+  return `<div class="wrap"><div class="empty" style="margin-top:var(--sp-8)">Loading the form…</div></div>`;
+}
 function renderMissing(){
   return `<div class="wrap"><div class="empty" style="margin-top:var(--sp-8)">
     <strong>This form is not available</strong>
@@ -977,6 +1003,8 @@ function renderMissing(){
 }
 function renderBar(){
   const f = form();
+  // waiting on a form: the wordmark alone, never the workspace's account tools
+  if(state.awaiting && !f) return `<a class="mark" href="index.html" title="What is Suisei?"><i>水</i>Suisei</a><div class="crumb"></div><div class="tools"></div>`;
   if(state.view==='home' || !f){
     return `<button class="mark" data-act="home" title="Your forms"><i>水</i>Suisei</button><div class="crumb"></div>
       <div class="tools">${accountBit()}</div>`;
@@ -2366,6 +2394,8 @@ const original = store.boot.bind(store);
 store.boot = async function(){
   await original();
   if(openResults()) return;
-  if(fromHash()) render();
+  // already open means someone may be typing: fromHash() would empty the answers
+  if(state.view==='fill' && form()) state.hidden = hiddenValues(form());
+  else if(fromHash()) render();
 };
 if(bar && stage) store.boot();

@@ -30,7 +30,8 @@ const EXPORTS = `
   rules, ID_ALPHABET, parseMarkdown, toMarkdown, formFromMarkdown, openResults, sha256Hex, agentSetup, validate, editFromMarkdown };
 ;globalThis.__strict = (function(){ return this === undefined; })();`;
 
-function load(){
+// setup(ctx) runs before the app does; returning true leaves render() real
+function load(setup){
   const noop = () => {};
   const el = () => ({ style:{ setProperty: noop }, classList:{ add: noop, remove: noop, toggle: noop },
     setAttribute: noop, appendChild: noop, remove: noop, addEventListener: noop, click: noop });
@@ -71,10 +72,11 @@ function load(){
   };
   ctx.window = ctx;                        // window is the context itself
   ctx.addEventListener = noop;
+  const realRender = setup ? setup(ctx, el) : false;
   vm.createContext(ctx);
   vm.runInContext(SRC + EXPORTS, ctx, { filename: 'src/app.js' });
   ctx.renders = 0;
-  ctx.render = () => { ctx.renders++; };   // render() touches the DOM; count it instead
+  if(!realRender) ctx.render = () => { ctx.renders++; };   // render() touches the DOM; count it instead
   // the context has its own Date; this clock is what Date.now() returns inside
   const DateIn = vm.runInContext('Date', ctx);
   let now = 1_000_000;
@@ -827,6 +829,70 @@ test('runner: switching to one at a time checks only the question on screen', ()
   assert.equal(t.validate(), true, 'the step on screen is answered');
   t.state.runner = null;
   assert.equal(t.validate(), false, 'the grid page still needs both');
+});
+
+/* ---- what a link paints while it loads ----
+   Boots the app for real, against a Supabase that answers a tick late, and
+   keeps every stage it painted. The workspace must not be one of them. */
+async function openLink({ user = null, cached = null, owned = [], served = null, during } = {}){
+  const paints = [];
+  const late = v => new Promise(ok => setImmediate(() => ok(v)));
+  const ctx = load((ctx, el) => {
+    const node = () => Object.assign(el(), { innerHTML: '',
+      querySelector: () => null, querySelectorAll: () => [], contains: () => false });
+    const nodes = { bar: node(), stage: node(), layer: node() };
+    Object.defineProperty(nodes.stage, 'innerHTML', { get: () => paints.at(-1) || '', set: v => paints.push(v) });
+    ctx.document.getElementById = id => nodes[id] || null;
+    ctx.location.search = '?form=fLINK';
+    if(cached) ctx.localStorage.setItem('suisei.v1', JSON.stringify({ forms: { fLINK: cached } }));
+    ctx.SUISEI = { url:'http://db', key:'k' };
+    const table = name => { const q = { select: () => q, eq: () => q, limit: () => q, order: () => q,
+      then: (a, b) => late({ data: name === 'forms' ? owned.map(doc => ({ id: doc.id, doc, published: true })) : [], error: null }).then(a, b) }; return q; };
+    ctx.supabase = { createClient: () => ({
+      auth: { getSession: () => late({ data: { session: user ? { user } : null } }), onAuthStateChange: () => {} },
+      rpc: () => late({ data: served ? [{ id: served.id, doc: served }] : [], error: null }),
+      from: table,
+    }) };
+    return true;
+  });
+  if(during) during(ctx.__t);
+  for(let i = 0; i < 30; i++) await late();
+  return { ctx, t: ctx.__t, paints, sawHome: paints.some(h => h.includes('My workspace')) };
+}
+const linkForm = () => ({ id:'fLINK', title:'Lunch', hidden:[], logic:[], theme:{runner:'page'},
+  blocks:[{ id:'a', type:'short_text', label:'Your name?' }] });
+
+test('form link: a respondent never sees the workspace while the form loads', async () => {
+  const { t, paints, sawHome } = await openLink({ served: linkForm() });
+  assert.match(paints[0], /Loading the form/);
+  assert.equal(sawHome, false, 'painted the workspace');
+  assert.equal(t.state.view, 'fill');
+  assert.match(paints.at(-1), /Your name\?/);
+});
+
+test('form link: your own form, on a device that has not cached it', async () => {
+  const { t, sawHome } = await openLink({ user: { id:'u', email:'z@x' }, owned: [linkForm()] });
+  assert.equal(sawHome, false, 'painted the workspace');
+  assert.equal(t.state.view, 'fill');
+});
+
+test('form link: a cached copy that is only a visit stays on screen', async () => {
+  const { t, sawHome } = await openLink({ cached: linkForm(), served: linkForm() });
+  assert.equal(sawHome, false, 'painted the workspace');
+  assert.equal(t.state.view, 'fill');
+  assert.equal(t.canEdit(t.formById('fLINK')), false, 'still treated as yours');
+});
+
+test('form link: answers typed while the rest of boot runs are kept', async () => {
+  const { t } = await openLink({ cached: linkForm(), served: linkForm(),
+    during: t => { t.state.answers.a = 'Zach'; } });
+  assert.equal(t.state.answers.a, 'Zach');
+});
+
+test('form link: a form that is gone says so', async () => {
+  const { paints, sawHome } = await openLink();
+  assert.equal(sawHome, false, 'painted the workspace');
+  assert.match(paints.at(-1), /not available/);
 });
 
 /* ============================== run ============================== */

@@ -2,6 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>
+/* An old link to a form still points at this page; send it to the app. Up here,
+   and hidden, because the browser keeps painting until the app answers: at the
+   end of the body this showed a respondent the landing page first. */
+(function(){
+  const params = new URLSearchParams(location.search);
+  if(params.get('form') || params.get('results') || location.hash.indexOf('#form-') === 0){
+    document.documentElement.style.visibility = 'hidden';
+    location.replace('app.html' + location.search + location.hash);
+  }
+})();
+</script>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="description" content="Let an agent write your forms: it writes markdown, Suisei makes the form, and the link comes back in the chat.">
 <title>Suisei 水星 — forms your agent can write</title>
@@ -372,13 +384,6 @@ Invoke-WebRequest https://wmcmo.github.io/suisei/skills/suisei-forms/SKILL.md -O
 <!--#app-js-->
 <script>
 (function(){
-  // an old link to a form still points at this page; send it to the app
-  const params = new URLSearchParams(location.search);
-  if(params.get('form') || params.get('results') || location.hash.indexOf('#form-') === 0){
-    location.replace('app.html' + location.search + location.hash);
-    return;
-  }
-
   /* ---- the editor's sheets, drawn by the app's own render functions ---- */
   const flat = html => html.replace('min-height:calc(100vh - 52px)', 'min-height:0');
   const sheet = (f, sel) => { store.forms[f.id] = f; state.formId = f.id; state.sel = sel || null; return flat(renderBuild()); };
